@@ -67,8 +67,9 @@ test('parseArgs rejects invalid or missing platform values as usage errors', () 
 });
 
 test('resolvePlatforms passes --platform through and refuses to guess non-interactively', async () => {
-  assert.deepEqual(await resolvePlatforms({}, ['android', 'ios'], true), ['android', 'ios']);
-  assert.deepEqual(await resolvePlatforms({}, ['ios'], true), ['ios']);
+  assert.deepEqual(await resolvePlatforms({}, ['android', 'ios'], true), { platforms: ['android', 'ios'], abi: 'arm64-v8a' });
+  assert.deepEqual(await resolvePlatforms({}, ['ios'], true), { platforms: ['ios'], abi: null });
+  assert.deepEqual(await resolvePlatforms({}, ['android'], false, 'universal'), { platforms: ['android'], abi: 'universal' });
   await assert.rejects(
     () => resolvePlatforms({ android: {}, ios: {} }, null, true),
     (err) => err instanceof StepError && err.usage === true && /platform/i.test(err.message),
@@ -355,5 +356,19 @@ test('runPlain builds both platforms sequentially and prints both links (--ci)',
     assert.equal(calls[1].opts.ci, true);
   } finally {
     PROVIDERS.shareipa.upload = original;
+  }
+});
+
+/* ---------------------------------------------------------------- */
+/* --abi (Android architectures)                                     */
+/* ---------------------------------------------------------------- */
+
+test('--abi accepts arm64-v8a or universal, and only with Android', () => {
+  const parse = (...argv) => parseArgs(argv, { allowPlatform: true });
+  assert.equal(parse('--platform', 'android').abi, null);
+  assert.equal(parse('--abi', 'universal').abi, 'universal');
+  assert.equal(parse('--platform=android,ios', '--abi=arm64-v8a').abi, 'arm64-v8a');
+  for (const argv of [['--abi'], ['--abi', 'x86'], ['--abi='], ['--abi', '--uat'], ['--abi', 'toString'], ['--platform', 'ios', '--abi', 'universal']]) {
+    assert.throws(() => parse(...argv), (err) => err.usage === true && /--abi/.test(err.message), argv.join(' '));
   }
 });

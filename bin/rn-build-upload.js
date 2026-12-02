@@ -5,11 +5,12 @@
  *
  * Usage:
  *   ship [--platform android|ios|android,ios] [--uat | --prod] [--provider appshare|shareipa|betadrop]
- *        [--expires-in-days <days|never>] [--verbose] [--ci] [--output-json <path>] [--check]
+ *        [--abi arm64-v8a|universal] [--expires-in-days <days|never>] [--verbose] [--ci] [--output-json <path>] [--check]
  *
  *     no flags   Ask which platform(s) first, then which environment
  *     --platform android|ios  Skip the platform prompt
  *     --platform android,ios  Both platforms in one run (Sequential or Parallel)
+ *     --abi arm64-v8a|universal  Android ABIs (default: arm64-v8a)
  *     --uat      Stag backend (isUAT=true)
  *     --prod     Prod backend (isUAT=false)
  *     --provider appshare|shareipa|betadrop  Upload provider (default: appshare)
@@ -229,9 +230,11 @@ async function main() {
   /* Platform question comes first; the environment question follows inside
    * run() (or comes from --uat/--prod). */
   let platforms;
+  let abi;
   try {
     if (!parsed.ci) p.intro(`${profile.appName}  ·  Build & Distribution`);
-    platforms = await resolvePlatforms(profile, parsed.platforms, parsed.ci);
+    ({ platforms, abi } = await resolvePlatforms(profile, parsed.platforms, parsed.ci, parsed.abi));
+    recorder.setRequest({ abi });
   } catch (err) {
     recorder.fail(err, { phase: 'args' });
     if (parsed.ci) failPlain(err);
@@ -245,7 +248,7 @@ async function main() {
   try {
     for (const key of platforms) {
       creating = key;
-      adapters.push(PLATFORMS[key].create(profile));
+      adapters.push(PLATFORMS[key].create(profile, key === 'android' ? { abi } : {}));
     }
   } catch (err) {
     recorder.fail(err, { phase: 'platform', platform: creating });
