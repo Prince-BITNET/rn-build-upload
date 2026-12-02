@@ -13,7 +13,9 @@ environment — Staging or Production.
 
 ```text
 ◆  Select build platform(s)
-│  ◻ Android   Gradle release APK
+│  ◼ Android   Gradle release APK
+│      ● arm64-v8a   all modern phones · smaller, faster build
+│      ○ Universal   all 4 ABIs
 │  ◻ iOS       Xcode release IPA
 └  ↑/↓ move · space to check · enter to confirm
 │
@@ -79,6 +81,7 @@ ship --check                          # show what the tool detects, build nothin
 | Flag | Meaning |
 | --- | --- |
 | `--platform android\|ios\|android,ios` | Pick one or both platforms (required with `--ci`; CI runs both sequentially) |
+| `--abi arm64-v8a\|universal` | Android only: `arm64-v8a` (default) or `universal` ([Android architectures](#android-architectures)) |
 | `--uat` / `--prod` | Staging (`isUAT=true`) / Production (`isUAT=false`) backend |
 | `--provider appshare\|shareipa\|betadrop` | Upload provider — `appshare` (default), `shareipa` or `betadrop` |
 | `--expires-in-days <days\|never>` | AppShare link lifetime: `1`, `3`, `7`, `14`, `30`, `90`, `365` or `never` (default **90**). AppShare only |
@@ -86,6 +89,21 @@ ship --check                          # show what the tool detects, build nothin
 | `--ci` | Plain, line-oriented output for scripts and CI — needs `--platform` and `--uat`/`--prod`; never prompts, never uses the clipboard ([CI mode](#ci-mode)) |
 | `--output-json <path>` | Write the machine-readable run result to `<path>` ([CI result JSON](#ci-result-json)) |
 | `--check` | Print the detected project profile and exit (never writes a result file) |
+
+### Android architectures
+
+| Choice | ABIs | Use it for |
+| --- | --- | --- |
+| `arm64-v8a` (default) | `arm64-v8a` | all modern phones; smaller APK, faster build |
+| `universal` | `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64` | also old 32-bit phones and x86 emulators |
+
+Chosen in the platform question itself: the pair appears under Android once it
+is checked, with `arm64-v8a` preselected. With
+`--platform` (and so in `--ci`) nothing is asked: pass `--abi`, or get
+`arm64-v8a`. An arm64-v8a APK does not install on 32-bit phones. The choice is
+passed to Gradle as `-PreactNativeArchitectures=…`, overriding
+`gradle.properties` for that run only; a project that sets up its own
+`splits.abi` is not affected by it.
 
 ### Building both platforms in one run
 
@@ -292,7 +310,7 @@ exit path, including failures and cancellation.
 ```json
 {
   "schemaVersion": 1,
-  "tool": { "name": "rn-build-upload", "version": "2.1.0" },
+  "tool": { "name": "rn-build-upload", "version": "2.2.0" },
   "outcome": "success",
   "exitCode": 0,
   "error": null,
@@ -302,7 +320,7 @@ exit path, including failures and cancellation.
     "commitSha": "5b20fc1…(40 hex)",
     "workingTreeDirty": false
   },
-  "request": { "platforms": ["android"], "environment": "uat", "provider": "appshare", "ci": true, "expiresInDays": 90 },
+  "request": { "platforms": ["android"], "environment": "uat", "provider": "appshare", "ci": true, "expiresInDays": 90, "abi": "arm64-v8a" },
   "startedAt": "2026-10-24T10:00:00.000Z",
   "finishedAt": "2026-10-24T10:09:12.345Z",
   "durationMs": 552345,
@@ -333,6 +351,7 @@ exit path, including failures and cancellation.
 | `error` | `null` on success, else `{ code, message, phase, platform }` for the first failure |
 | `project.commitSha` / `workingTreeDirty` | `git rev-parse HEAD` / `git status --porcelain` of the project, read before `APPConfig.js` is patched; `null` when not a git checkout |
 | `request.environment` | `uat` / `prod` as requested (`null` if never resolved) |
+| `request.abi` | `arm64-v8a` or `universal`; `null` without Android |
 | `request.expiresInDays` | AppShare link lifetime in days, or `"never"`; `null` for other providers |
 | `platforms[].status` | `success`, `failure`, `cancelled`, or `skipped` (never started, e.g. iOS after an Android failure) |
 | `platforms[].artifactUrl` | set **only** after that platform's upload returned a link; `null` otherwise. In a two-platform run, a platform that really uploaded keeps its link even if the other failed (overall `outcome` is then `failure`) |
@@ -452,9 +471,13 @@ resolves; the created link simply expires after 7 days.
 Pin `ship` in CI by tag, not by branch. Install the current release with:
 
 ```bash
-npm i -g github:Prince-BITNET/rn-build-upload#v2.1.0
+npm i -g github:Prince-BITNET/rn-build-upload#v2.2.0
 ```
 
+- **2.2.0** — Android builds are `arm64-v8a` only by default (smaller, faster);
+  pick Universal under Android in the platform list, or pass
+  `--abi universal`. Applies to `--prod` and `--ci` too; an arm64-v8a APK does
+  not install on 32-bit phones.
 - **2.1.0** — AppShare uploads include the app icon (from the project's
   launcher icon / AppIcon set).
 - **2.0.0** — AppShare is the default provider (`--expires-in-days`, default

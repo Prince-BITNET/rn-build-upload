@@ -511,3 +511,25 @@ test('AppShare: a failed sign-in stops the run before the build (exit 1, UPLOAD_
     sb.cleanup();
   }
 });
+
+test('Android ABI: Gradle gets arm64-v8a by default and all four ABIs with --abi universal', async () => {
+  const sb = makeSandbox({ ios: true });
+  try {
+    /* --verbose streams the stand-in gradlew, which echoes its arguments */
+    for (const [args, gradle, abi] of [
+      [[], 'arm64-v8a', 'arm64-v8a'],
+      [['--abi', 'universal'], 'armeabi-v7a,arm64-v8a,x86,x86_64', 'universal'],
+    ]) {
+      const r = await spawnShip(sb, [...ANDROID_CI, '--uat', '--verbose', ...args, '--output-json', sb.resultPath]).done;
+      assert.equal(r.code, 0, r.stderr);
+      assert.ok(r.stdout.includes(`fake gradle: assembleRelease -PreactNativeArchitectures=${gradle}\n`), r.stdout);
+      assert.equal(sb.readResult().request.abi, abi);
+    }
+    const ios = await spawnShip(sb, ['--platform', 'ios', '--ci', '--uat', '--output-json', sb.resultPath]).done;
+    assert.equal(ios.code, 0, ios.stderr);
+    assert.equal(sb.readResult().request.abi, null);
+    assertClean(sb);
+  } finally {
+    sb.cleanup();
+  }
+});

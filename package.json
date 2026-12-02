@@ -1,6 +1,6 @@
 {
   "name": "rn-build-upload",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Build a React Native release APK/IPA (staging or production) and upload it to BetaDrop or ShareIPA, then copy the share message to the clipboard.",
   "license": "UNLICENSED",
@@ -24,6 +24,7 @@
     "url": "git+https://github.com/Prince-BITNET/rn-build-upload.git"
   },
   "dependencies": {
+    "@clack/core": "^1.5.1",
     "@clack/prompts": "^1.8.1"
   }
 }
