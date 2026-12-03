@@ -310,7 +310,7 @@ exit path, including failures and cancellation.
 ```json
 {
   "schemaVersion": 1,
-  "tool": { "name": "rn-build-upload", "version": "2.2.0" },
+  "tool": { "name": "rn-build-upload", "version": "2.2.1" },
   "outcome": "success",
   "exitCode": 0,
   "error": null,
@@ -471,9 +471,12 @@ resolves; the created link simply expires after 7 days.
 Pin `ship` in CI by tag, not by branch. Install the current release with:
 
 ```bash
-npm i -g github:Prince-BITNET/rn-build-upload#v2.2.0
+npm i -g github:Prince-BITNET/rn-build-upload#v2.2.1
 ```
 
+- **2.2.1** — Fixes `o.join is not a function` in the platform list after a
+  global install picked up `@clack/prompts` 1.9.0. The clack packages are now
+  pinned to the tested versions.
 - **2.2.0** — Android builds are `arm64-v8a` only by default (smaller, faster);
   pick Universal under Android in the platform list, or pass
   `--abi universal`. Applies to `--prod` and `--ci` too; an arm64-v8a APK does
