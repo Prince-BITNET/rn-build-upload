@@ -38,6 +38,7 @@ test('ticking Android reveals the ABI pair with arm64-v8a preselected; no extra 
   assert.deepEqual(result, { platforms: ['android'], abi: 'arm64-v8a' });
   assert.match(screen, /arm64-v8a/);
   assert.match(screen, /Android \(arm64-v8a\)/, 'the confirmed line names the choice');
+  assert.match(screen, /↑\/↓ to navigate • Space: select • Enter: confirm/, 'instructions footer');
 });
 
 test('the nested pair is a radio: picking one unpicks the other, Android stays ticked', async () => {
