@@ -63,6 +63,7 @@ const { StepError } = require('../lib/errors');
 const { createRecorder, prepareOutputPath, readGitInfo } = require('../lib/result');
 const { createAndroidAdapter } = require('../lib/platforms/android');
 const { createIosAdapter } = require('../lib/platforms/ios');
+const { createRemoteAdapter, resolveBuildOn } = require('../lib/platforms/remote');
 
 const ENTRY = {
   command: 'ship',
@@ -242,13 +243,26 @@ async function main() {
     return;
   }
 
+  /* Build on this Mac or the Jenkins build server (asked only when it answers). */
+  let server;
+  try {
+    server = await resolveBuildOn({ profile, parsed, asked: !parsed.platforms && !parsed.ci });
+    recorder.setRequest({ buildOn: server.buildOn, branch: server.branch || null });
+  } catch (err) {
+    recorder.fail(err, { phase: 'args' });
+    if (parsed.ci) failPlain(err);
+    renderUsageError(err, ENTRY);
+    return;
+  }
+
   /* One adapter per selected platform (creation validates availability). */
   const adapters = [];
   let creating = null;
   try {
     for (const key of platforms) {
       creating = key;
-      adapters.push(PLATFORMS[key].create(profile, key === 'android' ? { abi } : {}));
+      const local = PLATFORMS[key].create(profile, key === 'android' ? { abi } : {});
+      adapters.push(server.buildOn === 'server' ? createRemoteAdapter(local, { ...server, abi }) : local);
     }
   } catch (err) {
     recorder.fail(err, { phase: 'platform', platform: creating });

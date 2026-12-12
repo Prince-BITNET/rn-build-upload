@@ -533,3 +533,97 @@ test('Android ABI: Gradle gets arm64-v8a by default and all four ABIs with --abi
     sb.cleanup();
   }
 });
+
+/* ---------------------------------------------------------------- */
+/* Build on: the Jenkins build server (fake Jenkins on 127.0.0.1)    */
+/* ---------------------------------------------------------------- */
+
+async function fakeJenkinsFor(sb, { result = 'SUCCESS' } = {}) {
+  const http = require('node:http');
+  const apk = fs.readFileSync(path.join(sb.base, 'fixture.apk'));
+  const seen = [];
+  let polls = 0;
+  const server = http.createServer((req, res) => {
+    const url = decodeURIComponent(req.url);
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      seen.push({ method: req.method, url, body });
+      if (url === '/whoAmI/api/json') return res.end(JSON.stringify({ authenticated: true }));
+      if (req.method === 'POST' && url.endsWith('/buildWithParameters')) return res.writeHead(201, { location: '/queue/item/5/' }).end();
+      if (url === '/queue/item/5/api/json') return res.end(JSON.stringify(++polls < 2 ? { why: 'In the quiet period. Expires in 4.9 sec' } : { executable: { number: 9 } }));
+      if (url.includes('/9/logText/progressiveText')) return res.writeHead(200, { 'x-text-size': '20' }).end('[Pipeline] stage\nFinished\n');
+      if (url.includes('/9/api/json')) {
+        return res.end(JSON.stringify({ number: 9, building: false, result, duration: 1000, artifacts: result === 'SUCCESS' ? [{ fileName: 'app-release.apk', relativePath: 'android/app/build/outputs/apk/release/app-release.apk' }] : [] }));
+      }
+      if (url.endsWith('/9/artifact/android/app/build/outputs/apk/release/app-release.apk')) return res.writeHead(200, { 'content-length': apk.length }).end(apk);
+      res.writeHead(404).end();
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { env: { JENKINS_URL: `http://127.0.0.1:${server.address().port}`, JENKINS_USER: 'dev', JENKINS_TOKEN: 'tok\n' }, seen, close: () => new Promise((r) => server.close(r)) };
+}
+
+test('build on server: Jenkins builds, ship downloads, verifies and uploads; APPConfig untouched', async () => {
+  const sb = makeSandbox();
+  const fake = await fakeJenkinsFor(sb);
+  try {
+    const r = await spawnShip(sb, [...ANDROID_CI, '--prod', '--build-on', 'server', '--branch', 'dev-wl', '--verbose', '--output-json', sb.resultPath], { env: fake.env }).done;
+    assert.equal(r.code, 0, r.stderr);
+    const post = fake.seen.find((x) => x.method === 'POST');
+    assert.equal(post.url, '/job/PTE Now WL App/buildWithParameters', '*-wl branch -> white label job');
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(post.body)), {
+      ENVIRONMENT: 'production', PLATFORM: 'android', BUILD_PURPOSE: 'testing', PACKAGE_TYPE: 'apk', BRANCH: 'dev-wl',
+      ABI_ALL: 'false', ABI_ARMEABI_V7A: 'false', ABI_ARM64_V8A: 'true', ABI_X86: 'false', ABI_X86_64: 'false',
+    });
+    assert.match(r.stdout, /Waiting on the build server: In the quiet period\.\n/);
+    assert.doesNotMatch(r.stdout, /fake gradle/, 'nothing built locally');
+    assert.deepEqual(sb.uploadCalls().map((c) => c.file), ['app-release.apk']);
+    const doc = sb.readResult();
+    assert.equal(doc.outcome, 'success');
+    assert.equal(doc.request.buildOn, 'server');
+    assert.equal(doc.request.branch, 'dev-wl');
+    assert.deepEqual(doc.platforms[0].artifact.signature.schemes, ['v2']);
+    assert.equal(sb.readAppConfig(), sb.originalAppConfig, 'local APPConfig.js never patched');
+    assertClean(sb);
+  } finally {
+    await fake.close();
+    sb.cleanup();
+  }
+});
+
+test('build on server: a failed Jenkins build is BUILD_FAILED with the log link; nothing uploaded', async () => {
+  const sb = makeSandbox();
+  const fake = await fakeJenkinsFor(sb, { result: 'FAILURE' });
+  try {
+    const r = await spawnShip(sb, [...ANDROID_CI, '--uat', '--build-on', 'server', '--branch', 'dev', '--output-json', sb.resultPath], { env: fake.env }).done;
+    assert.equal(r.code, 1, r.stderr);
+    assert.match(r.stderr, /Android build failed on the server/);
+    assert.match(r.stderr, /Alfa%20PTE%20App\/9\/console/);
+    assert.equal(sb.readResult().error.code, 'BUILD_FAILED');
+    assert.deepEqual(sb.uploadCalls(), []);
+    assertClean(sb);
+  } finally {
+    await fake.close();
+    sb.cleanup();
+  }
+});
+
+test('build on server: usage errors before anything runs', async () => {
+  const sb = makeSandbox();
+  try {
+    for (const [args, re] of [
+      [['--build-on', 'cloud'], /--build-on/],
+      [['--branch', 'dev'], /only used with --build-on server/],
+      [['--build-on', 'server', '--branch', 'dev'], /login is not set/],
+    ]) {
+      const r = await spawnShip(sb, [...ANDROID_CI, '--uat', ...args], { env: { JENKINS_USER: '', JENKINS_TOKEN: '' } }).done;
+      assert.equal(r.code, 2, `${args}: ${r.stderr}`);
+      assert.match(r.stderr, re);
+      assert.doesNotMatch(r.stdout, /Building/);
+    }
+    assertClean(sb);
+  } finally {
+    sb.cleanup();
+  }
+});
