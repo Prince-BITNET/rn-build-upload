@@ -81,6 +81,8 @@ ship --check                          # show what the tool detects, build nothin
 | Flag | Meaning |
 | --- | --- |
 | `--platform android\|ios\|android,ios` | Pick one or both platforms (required with `--ci`; CI runs both sequentially) |
+| `--build-on local\|server` | Build on this Mac (default) or the office Jenkins build server ([Build server](#build-server)) |
+| `--branch <name>` | Server builds only: the GitLab branch to build |
 | `--abi arm64-v8a\|universal` | Android only: `arm64-v8a` (default) or `universal` ([Android architectures](#android-architectures)) |
 | `--uat` / `--prod` | Staging (`isUAT=true`) / Production (`isUAT=false`) backend |
 | `--provider appshare\|shareipa\|betadrop` | Upload provider — `appshare` (default), `shareipa` or `betadrop` |
@@ -89,6 +91,34 @@ ship --check                          # show what the tool detects, build nothin
 | `--ci` | Plain, line-oriented output for scripts and CI — needs `--platform` and `--uat`/`--prod`; never prompts, never uses the clipboard ([CI mode](#ci-mode)) |
 | `--output-json <path>` | Write the machine-readable run result to `<path>` ([CI result JSON](#ci-result-json)) |
 | `--check` | Print the detected project profile and exit (never writes a result file) |
+
+### Build server
+
+`ship` can build on the office Jenkins server (`http://192.168.10.19:8080`)
+instead of this Mac. Set up a Jenkins API token once (Jenkins → your name →
+Security → API Token → Add new token), then in `~/.zshrc`:
+
+```bash
+export JENKINS_USER='your-jenkins-username'
+export JENKINS_TOKEN='the-token'
+```
+
+When the server answers, a **Build on: This Mac / Build server** question
+follows the platform list (This Mac preselected), then the branch to build,
+prefilled with your current branch. The server builds what is **pushed to
+GitLab**, not local changes; `ship` refuses a branch GitLab doesn't have.
+`ship` then queues the build (job `Alfa PTE App`, or `PTE Now WL App` for
+`*-wl` branches; `JENKINS_JOB` overrides), shows the queue reason and the
+live Jenkins log, downloads the APK/IPA, verifies the APK signature and
+uploads it as usual. Your `APPConfig.js` is not touched (the server sets
+`isUAT`); Ctrl+C also stops the Jenkins build. Scripts and CI:
+`--build-on server --branch <name>`.
+
+Two platforms run as two server builds, one after the other (the server has
+one build slot). The version shown and sent to AppShare is read from this
+checkout. Everything about the server, every UI action mapped to its API, and
+a standalone script (`scripts/jenkins.js`) are in
+[docs/jenkins-build-server.md](docs/jenkins-build-server.md).
 
 ### Android architectures
 
@@ -310,7 +340,7 @@ exit path, including failures and cancellation.
 ```json
 {
   "schemaVersion": 1,
-  "tool": { "name": "rn-build-upload", "version": "2.2.1" },
+  "tool": { "name": "rn-build-upload", "version": "2.3.0" },
   "outcome": "success",
   "exitCode": 0,
   "error": null,
@@ -320,7 +350,7 @@ exit path, including failures and cancellation.
     "commitSha": "5b20fc1…(40 hex)",
     "workingTreeDirty": false
   },
-  "request": { "platforms": ["android"], "environment": "uat", "provider": "appshare", "ci": true, "expiresInDays": 90, "abi": "arm64-v8a" },
+  "request": { "platforms": ["android"], "environment": "uat", "provider": "appshare", "ci": true, "expiresInDays": 90, "abi": "arm64-v8a", "buildOn": "local", "branch": null },
   "startedAt": "2026-10-24T10:00:00.000Z",
   "finishedAt": "2026-10-24T10:09:12.345Z",
   "durationMs": 552345,
@@ -351,6 +381,7 @@ exit path, including failures and cancellation.
 | `error` | `null` on success, else `{ code, message, phase, platform }` for the first failure |
 | `project.commitSha` / `workingTreeDirty` | `git rev-parse HEAD` / `git status --porcelain` of the project, read before `APPConfig.js` is patched; `null` when not a git checkout |
 | `request.environment` | `uat` / `prod` as requested (`null` if never resolved) |
+| `request.buildOn` / `request.branch` | `local` or `server`; the GitLab branch for server builds (else `null`) |
 | `request.abi` | `arm64-v8a` or `universal`; `null` without Android |
 | `request.expiresInDays` | AppShare link lifetime in days, or `"never"`; `null` for other providers |
 | `platforms[].status` | `success`, `failure`, `cancelled`, or `skipped` (never started, e.g. iOS after an Android failure) |
@@ -471,9 +502,13 @@ resolves; the created link simply expires after 7 days.
 Pin `ship` in CI by tag, not by branch. Install the current release with:
 
 ```bash
-npm i -g github:Prince-BITNET/rn-build-upload#v2.2.1
+npm i -g github:Prince-BITNET/rn-build-upload#v2.3.0
 ```
 
+- **2.3.0** — Build on the office Jenkins server: a "Build on: This Mac /
+  Build server" choice (shown when the server answers), a branch prompt,
+  `--build-on` / `--branch`. Adds `scripts/jenkins.js` and the server map in
+  `docs/jenkins-build-server.md`.
 - **2.2.1** — Fixes `o.join is not a function` in the platform list after a
   global install picked up `@clack/prompts` 1.9.0. The clack packages are now
   pinned to the tested versions.
