@@ -258,11 +258,12 @@ async function main() {
   /* One adapter per selected platform (creation validates availability). */
   const adapters = [];
   let creating = null;
+  const shared = { platforms };
   try {
     for (const key of platforms) {
       creating = key;
       const local = PLATFORMS[key].create(profile, key === 'android' ? { abi } : {});
-      adapters.push(server.buildOn === 'server' ? createRemoteAdapter(local, { ...server, abi }) : local);
+      adapters.push(server.buildOn === 'server' ? createRemoteAdapter(local, { ...server, abi, shared }) : local);
     }
   } catch (err) {
     recorder.fail(err, { phase: 'platform', platform: creating });

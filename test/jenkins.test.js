@@ -106,3 +106,49 @@ test('settingsFromEnv trims a token pasted with a trailing newline', () => {
   assert.deepEqual(settingsFromEnv({ JENKINS_USER: 'dev ', JENKINS_TOKEN: '11abc\n', JENKINS_URL: 'http://h:8080/ ' }), { url: 'http://h:8080', user: 'dev', token: '11abc' });
   assert.equal(settingsFromEnv({}).url, 'http://192.168.10.19:8080');
 });
+
+test('a slow or failed poll does not end a build that is still running (seen: >30s progressiveText)', async () => {
+  const http = require('node:http');
+  let logCalls = 0;
+  const server = http.createServer((req, res) => {
+    const url = decodeURIComponent(req.url);
+    if (url.includes('/logText/progressiveText')) {
+      logCalls++;
+      if (logCalls === 2) return; /* never answers: the client times out */
+      if (logCalls === 3) return req.socket.destroy(); /* connection dropped */
+      const more = logCalls < 4;
+      return res.writeHead(200, { 'x-text-size': String(logCalls), ...(more ? { 'x-more-data': 'true' } : {}) }).end(`chunk${logCalls}\n`);
+    }
+    if (url.includes('/9/api/json')) return res.end(JSON.stringify({ number: 9, building: false, result: 'SUCCESS', artifacts: [] }));
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const jenkins = createJenkins({ url: `http://127.0.0.1:${server.address().port}`, user: 'u', token: 't', pollTimeoutMs: 100, outageMs: 5000 });
+    let log = '';
+    const b = await jenkins.follow('Job', 9, { pollMs: 5, onText: (t) => (log += t) });
+    assert.equal(b.result, 'SUCCESS');
+    assert.equal(log, 'chunk1\nchunk4\n');
+
+    /* a real outage still ends the run once outageMs has passed */
+    logCalls = 1;
+    const short = createJenkins({ url: `http://127.0.0.1:${server.address().port}`, user: 'u', token: 't', pollTimeoutMs: 50, outageMs: 1 });
+    await assert.rejects(short.follow('Job', 9, { pollMs: 5 }), (err) => err.code === 'BUILD_SERVER_UNREACHABLE');
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('queue reasons that count down are reported once', async () => {
+  const reasons = ['Build #39 is already in progress (ETA: 6 min 21 sec)', 'Build #39 is already in progress (ETA: 6 min 19 sec)', 'In the quiet period. Expires in 4.9 sec', 'In the quiet period. Expires in 2.9 sec'];
+  let i = 0;
+  const fetchImpl = async (url) => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => (i < reasons.length ? { why: reasons[i++] } : { executable: { number: 40 } }),
+  });
+  const seen = [];
+  const n = await createJenkins({ url: 'http://x', user: 'u', token: 't', fetchImpl }).waitForStart(1, { pollMs: 1, onWaiting: (w) => seen.push(w) });
+  assert.equal(n, 40);
+  assert.deepEqual(seen, ['Build #39 is already in progress (ETA: 6 min 21 sec)', 'In the quiet period.']);
+});
