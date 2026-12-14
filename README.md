@@ -114,8 +114,11 @@ uploads it as usual. Your `APPConfig.js` is not touched (the server sets
 `isUAT`); Ctrl+C also stops the Jenkins build. Scripts and CI:
 `--build-on server --branch <name>`.
 
-Two platforms run as two server builds, one after the other (the server has
-one build slot). The version shown and sent to AppShare is read from this
+Android + iOS together is **one** server build (`PLATFORM=both`: one checkout
+and install), so `ship` doesn't ask Sequential or Parallel for server builds.
+A slow or dropped answer from the server while it builds is retried for up to
+5 minutes; if `ship` stops before the build has started, it takes the build
+out of the Jenkins queue. The version shown and sent to AppShare is read from this
 checkout. Everything about the server, every UI action mapped to its API, and
 a standalone script (`scripts/jenkins.js`) are in
 [docs/jenkins-build-server.md](docs/jenkins-build-server.md).
@@ -340,7 +343,7 @@ exit path, including failures and cancellation.
 ```json
 {
   "schemaVersion": 1,
-  "tool": { "name": "rn-build-upload", "version": "2.3.0" },
+  "tool": { "name": "rn-build-upload", "version": "2.3.1" },
   "outcome": "success",
   "exitCode": 0,
   "error": null,
@@ -502,9 +505,13 @@ resolves; the created link simply expires after 7 days.
 Pin `ship` in CI by tag, not by branch. Install the current release with:
 
 ```bash
-npm i -g github:Prince-BITNET/rn-build-upload#v2.3.0
+npm i -g github:Prince-BITNET/rn-build-upload#v2.3.1
 ```
 
+- **2.3.1** — Server builds: a single slow answer from Jenkins no longer
+  ends the run (retried for up to 5 min); Android + iOS is one `PLATFORM=both`
+  build; queue countdowns print once; a build that never started is removed
+  from the queue when `ship` stops.
 - **2.3.0** — Build on the office Jenkins server: a "Build on: This Mac /
   Build server" choice (shown when the server answers), a branch prompt,
   `--build-on` / `--branch`. Adds `scripts/jenkins.js` and the server map in

@@ -538,7 +538,7 @@ test('Android ABI: Gradle gets arm64-v8a by default and all four ABIs with --abi
 /* Build on: the Jenkins build server (fake Jenkins on 127.0.0.1)    */
 /* ---------------------------------------------------------------- */
 
-async function fakeJenkinsFor(sb, { result = 'SUCCESS' } = {}) {
+async function fakeJenkinsFor(sb, { result = 'SUCCESS', files = ['android/app/build/outputs/apk/release/app-release.apk'], neverStarts = false } = {}) {
   const http = require('node:http');
   const apk = fs.readFileSync(path.join(sb.base, 'fixture.apk'));
   const seen = [];
@@ -551,12 +551,13 @@ async function fakeJenkinsFor(sb, { result = 'SUCCESS' } = {}) {
       seen.push({ method: req.method, url, body });
       if (url === '/whoAmI/api/json') return res.end(JSON.stringify({ authenticated: true }));
       if (req.method === 'POST' && url.endsWith('/buildWithParameters')) return res.writeHead(201, { location: '/queue/item/5/' }).end();
-      if (url === '/queue/item/5/api/json') return res.end(JSON.stringify(++polls < 2 ? { why: 'In the quiet period. Expires in 4.9 sec' } : { executable: { number: 9 } }));
+      if (url === '/queue/item/5/api/json') return res.end(JSON.stringify(neverStarts || ++polls < 2 ? { why: 'Build #39 is already in progress (ETA: 6 min 21 sec)' } : { executable: { number: 9 } }));
+      if (req.method === 'POST' && url.startsWith('/queue/cancelItem')) return res.writeHead(302, { location: '/' }).end();
       if (url.includes('/9/logText/progressiveText')) return res.writeHead(200, { 'x-text-size': '20' }).end('[Pipeline] stage\nFinished\n');
       if (url.includes('/9/api/json')) {
-        return res.end(JSON.stringify({ number: 9, building: false, result, duration: 1000, artifacts: result === 'SUCCESS' ? [{ fileName: 'app-release.apk', relativePath: 'android/app/build/outputs/apk/release/app-release.apk' }] : [] }));
+        return res.end(JSON.stringify({ number: 9, building: false, result, duration: 1000, artifacts: result === 'SUCCESS' ? files.map((f) => ({ fileName: path.basename(f), relativePath: f })) : [] }));
       }
-      if (url.endsWith('/9/artifact/android/app/build/outputs/apk/release/app-release.apk')) return res.writeHead(200, { 'content-length': apk.length }).end(apk);
+      if (files.some((f) => url.endsWith(`/9/artifact/${f}`))) return res.writeHead(200, { 'content-length': apk.length }).end(apk);
       res.writeHead(404).end();
     });
   });
@@ -576,7 +577,7 @@ test('build on server: Jenkins builds, ship downloads, verifies and uploads; APP
       ENVIRONMENT: 'production', PLATFORM: 'android', BUILD_PURPOSE: 'testing', PACKAGE_TYPE: 'apk', BRANCH: 'dev-wl',
       ABI_ALL: 'false', ABI_ARMEABI_V7A: 'false', ABI_ARM64_V8A: 'true', ABI_X86: 'false', ABI_X86_64: 'false',
     });
-    assert.match(r.stdout, /Waiting on the build server: In the quiet period\.\n/);
+    assert.equal((r.stdout.match(/Waiting on the build server: Build #39 is already in progress/g) || []).length, 1, 'a countdown is reported once');
     assert.doesNotMatch(r.stdout, /fake gradle/, 'nothing built locally');
     assert.deepEqual(sb.uploadCalls().map((c) => c.file), ['app-release.apk']);
     const doc = sb.readResult();
@@ -624,6 +625,43 @@ test('build on server: usage errors before anything runs', async () => {
     }
     assertClean(sb);
   } finally {
+    sb.cleanup();
+  }
+});
+
+test('build on server: Android + iOS is ONE PLATFORM=both build, both files uploaded', async () => {
+  const sb = makeSandbox({ ios: true });
+  const fake = await fakeJenkinsFor(sb, { files: ['android/app/build/outputs/apk/release/app-release.apk', 'build/ios/export/PTENow.ipa'] });
+  try {
+    const r = await spawnShip(sb, ['--platform', 'android,ios', '--ci', '--uat', '--build-on', 'server', '--branch', 'dev', '--output-json', sb.resultPath], { env: fake.env }).done;
+    assert.equal(r.code, 0, r.stderr);
+    const posts = fake.seen.filter((x) => x.method === 'POST');
+    assert.equal(posts.length, 1, 'one server build for both platforms');
+    assert.equal(new URLSearchParams(posts[0].body).get('PLATFORM'), 'both');
+    assert.equal(new URLSearchParams(posts[0].body).get('ABI_ARM64_V8A'), 'true');
+    assert.deepEqual(sb.uploadCalls().map((c) => c.file), ['app-release.apk', 'PTENow.ipa']);
+    assert.equal(sb.readResult().outcome, 'success');
+    assertClean(sb);
+  } finally {
+    await fake.close();
+    sb.cleanup();
+  }
+});
+
+test('build on server: cancelling while queued removes the build from the Jenkins queue', async () => {
+  const sb = makeSandbox();
+  const fake = await fakeJenkinsFor(sb, { neverStarts: true });
+  try {
+    const run = spawnShip(sb, [...ANDROID_CI, '--uat', '--build-on', 'server', '--branch', 'dev', '--verbose'], { env: fake.env });
+    await run.waitFor(/Waiting on the build server/);
+    run.child.kill('SIGTERM');
+    const r = await run.done;
+    assert.equal(r.code, 130, r.stderr);
+    assert.ok(fake.seen.some((x) => x.method === 'POST' && x.url === '/queue/cancelItem?id=5'), 'queued build cancelled');
+    assert.deepEqual(sb.uploadCalls(), []);
+    assertClean(sb);
+  } finally {
+    await fake.close();
     sb.cleanup();
   }
 });

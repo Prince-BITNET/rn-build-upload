@@ -149,5 +149,7 @@ A "Build on" choice next to the platform list — **This Mac** (today) or
 the server answers. With Build server, `ship` maps its choices to the job
 parameters (table above), triggers the build, shows the queue reason and the
 live stages, downloads the APK/IPA when it succeeds, verifies the APK
-signature, and uploads to AppShare exactly as a local build. `APPConfig.js`
+signature, and uploads to AppShare exactly as a local build. Android + iOS is one `PLATFORM=both` build. Polls of a running build are
+retried for up to 5 minutes (one progressiveText answer took over 30 s while
+Jenkins archived a 68 MB APK, on 2026-12-14). `APPConfig.js`
 on this Mac is not touched (the server sets `isUAT` itself).
