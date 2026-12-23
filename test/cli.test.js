@@ -554,6 +554,10 @@ async function fakeJenkinsFor(sb, { result = 'SUCCESS', files = ['android/app/bu
       if (url === '/queue/item/5/api/json') return res.end(JSON.stringify(neverStarts || ++polls < 2 ? { why: 'Build #39 is already in progress (ETA: 6 min 21 sec)' } : { executable: { number: 9 } }));
       if (req.method === 'POST' && url.startsWith('/queue/cancelItem')) return res.writeHead(302, { location: '/' }).end();
       if (url.includes('/9/logText/progressiveText')) return res.writeHead(200, { 'x-text-size': '20' }).end('[Pipeline] stage\nFinished\n');
+      if (url.includes('/9/stages/tree')) {
+        const stage = (name, state, totalDurationMillis = 0) => ({ name, state, totalDurationMillis, startTimeMillis: Date.now() - 1000 });
+        return res.end(JSON.stringify({ status: 'ok', data: { stages: [stage('Validate release', 'skipped'), stage('Checkout', 'success', 4000), stage('Android (APK)', 'success', 65000), stage('iOS (ad-hoc IPA)', 'skipped')] } }));
+      }
       if (url.includes('/9/api/json')) {
         return res.end(JSON.stringify({ number: 9, building: false, result, duration: 1000, artifacts: result === 'SUCCESS' ? files.map((f) => ({ fileName: path.basename(f), relativePath: f })) : [] }));
       }
@@ -562,7 +566,7 @@ async function fakeJenkinsFor(sb, { result = 'SUCCESS', files = ['android/app/bu
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { env: { JENKINS_URL: `http://127.0.0.1:${server.address().port}`, JENKINS_USER: 'dev', JENKINS_TOKEN: 'tok\n' }, seen, close: () => new Promise((r) => server.close(r)) };
+  return { env: { JENKINS_URL: `http://127.0.0.1:${server.address().port}`, JENKINS_USER: 'dev', JENKINS_TOKEN: 'tok\n' }, seen, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
 }
 
 test('build on server: Jenkins builds, ship downloads, verifies and uploads; APPConfig untouched', async () => {
@@ -577,7 +581,7 @@ test('build on server: Jenkins builds, ship downloads, verifies and uploads; APP
       ENVIRONMENT: 'production', PLATFORM: 'android', BUILD_PURPOSE: 'testing', PACKAGE_TYPE: 'apk', BRANCH: 'dev-wl',
       ABI_ALL: 'false', ABI_ARMEABI_V7A: 'false', ABI_ARM64_V8A: 'true', ABI_X86: 'false', ABI_X86_64: 'false',
     });
-    assert.equal((r.stdout.match(/Waiting on the build server: Build #39 is already in progress/g) || []).length, 1, 'a countdown is reported once');
+    assert.equal((r.stdout.match(/Waiting: Build #39 is already in progress/g) || []).length, 1, 'a countdown is reported once');
     assert.doesNotMatch(r.stdout, /fake gradle/, 'nothing built locally');
     assert.deepEqual(sb.uploadCalls().map((c) => c.file), ['app-release.apk']);
     const doc = sb.readResult();
@@ -653,12 +657,30 @@ test('build on server: cancelling while queued removes the build from the Jenkin
   const fake = await fakeJenkinsFor(sb, { neverStarts: true });
   try {
     const run = spawnShip(sb, [...ANDROID_CI, '--uat', '--build-on', 'server', '--branch', 'dev', '--verbose'], { env: fake.env });
-    await run.waitFor(/Waiting on the build server/);
+    await run.waitFor(/Waiting: /);
     run.child.kill('SIGTERM');
     const r = await run.done;
     assert.equal(r.code, 130, r.stderr);
     assert.ok(fake.seen.some((x) => x.method === 'POST' && x.url === '/queue/cancelItem?id=5'), 'queued build cancelled');
     assert.deepEqual(sb.uploadCalls(), []);
+    assertClean(sb);
+  } finally {
+    await fake.close();
+    sb.cleanup();
+  }
+});
+
+test('build on server, CI: stage lines instead of the log; no terminal redraw codes', async () => {
+  const sb = makeSandbox();
+  const fake = await fakeJenkinsFor(sb);
+  try {
+    const r = await spawnShip(sb, [...ANDROID_CI, '--uat', '--build-on', 'server', '--branch', 'dev', '--output-json', sb.resultPath], { env: fake.env }).done;
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^ {2}✓ Checkout {2}4s$/m);
+    assert.match(r.stdout, /^ {2}✓ Android \(APK\) {2}1m 05s$/m);
+    assert.doesNotMatch(r.stdout, /Validate release|iOS \(ad-hoc IPA\)/, 'skipped stages are not listed');
+    assert.doesNotMatch(r.stdout, /\[Pipeline\]/, 'the raw log is not shown without --verbose');
+    assert.doesNotMatch(r.stdout, /\x1b\[/, 'CI output has no cursor codes');
     assertClean(sb);
   } finally {
     await fake.close();

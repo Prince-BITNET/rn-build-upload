@@ -263,7 +263,7 @@ async function main() {
     for (const key of platforms) {
       creating = key;
       const local = PLATFORMS[key].create(profile, key === 'android' ? { abi } : {});
-      adapters.push(server.buildOn === 'server' ? createRemoteAdapter(local, { ...server, abi, shared }) : local);
+      adapters.push(server.buildOn === 'server' ? createRemoteAdapter(local, { ...server, abi, shared, ci: parsed.ci }) : local);
     }
   } catch (err) {
     recorder.fail(err, { phase: 'platform', platform: creating });
