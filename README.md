@@ -114,6 +114,14 @@ uploads it as usual. Your `APPConfig.js` is not touched (the server sets
 `isUAT`); Ctrl+C also stops the Jenkins build. Scripts and CI:
 `--build-on server --branch <name>`.
 
+While the server builds, `ship` shows the build's **stages** (the same steps
+as Jenkins' pipeline) with a progress bar and the time left: ✓ done with its
+time, ● running with the time so far and an estimate from the last successful
+builds of the same platform, ○ still to run. Stages that don't run for your
+platforms are left out, so an Android-only build lists only Android steps.
+`--verbose` shows the full Jenkins log instead; `--ci` prints one line per
+stage change, with no redraw.
+
 Android + iOS together is **one** server build (`PLATFORM=both`: one checkout
 and install), so `ship` doesn't ask Sequential or Parallel for server builds.
 A slow or dropped answer from the server while it builds is retried for up to
